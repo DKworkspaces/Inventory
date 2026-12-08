@@ -1,27 +1,13 @@
-// db-config.js â€” Complete POS Configuration, Security & Supabase Client
+// db-config.js — Complete POS Configuration, Security, localStorage Client & Temp Seed Data
 const STORE_NAME = "My Store";
 const STORE_ADDRESS = "Main Market, Maharashtra, India";
 const STORE_GSTIN = "27AABCU9603R1ZM"; // <-- Replace with your GSTIN or leave blank ""
 const MERCHANT_UPI_ID = "yourname@okicici"; // <-- Replace with your UPI ID
-const REVIEW_URL = "https://g.page/r/YOUR_GOOGLE_REVIEW_LINK/review";
+const REVIEW_URL = "https://g.page";
 
-const SUPABASE_URL = "https://YOUR_PROJECT_ID.supabase.co"; // <-- PASTE SUPABASE PROJECT URL
-const SUPABASE_ANON_KEY = "YOUR_SUPABASE_ANON_KEY"; // <-- PASTE SUPABASE ANON KEY
-
-// Security PINs & RLS Header Secret (Must match 'x-store-key' in schema.sql)
+// Security PINs
 const OWNER_PIN = "1234"; // Owner PIN (Access to Inventory, Purchases, Summary & Profit)
 const STAFF_PIN = "0000"; // Staff PIN (Access to Billing & Scan/Add only)
-const STORE_SECRET_HEADER = "STORE_SECRET_2026";
-
-function getHeaders(includeSecret = true) {
-  const h = {
-    "apikey": SUPABASE_ANON_KEY,
-    "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
-    "Content-Type": "application/json"
-  };
-  if (includeSecret) h["x-store-key"] = STORE_SECRET_HEADER;
-  return h;
-}
 
 // Role-Based PIN Gate ('staff' allows both Staff & Owner; 'owner' allows Owner only)
 function enforceSecurity(requiredRole = "staff") {
@@ -32,8 +18,7 @@ function enforceSecurity(requiredRole = "staff") {
   document.body.style.display = "none";
   setTimeout(() => {
     const label = requiredRole === "owner" ? "OWNER PIN" : "STAFF or OWNER PIN";
-    const entered = prompt(`ðŸ”’ Restricted Page
-Enter ${label} to continue:`);
+    const entered = prompt(`🔒 Restricted Page\nEnter ${label} to continue:`);
     if (entered === OWNER_PIN) {
       sessionStorage.setItem("pos_role", "owner");
       document.body.style.display = "block";
@@ -41,7 +26,7 @@ Enter ${label} to continue:`);
       sessionStorage.setItem("pos_role", "staff");
       document.body.style.display = "block";
     } else {
-      alert("âŒ Incorrect PIN! Access Denied.");
+      alert("❌ Incorrect PIN! Access Denied.");
       window.location.href = "billing.html";
     }
   }, 50);
@@ -53,229 +38,253 @@ function logoutRole() {
   location.reload();
 }
 
+// LocalStorage Helper
+const STORAGE_KEYS = {
+  PRODUCTS: "pos_products",
+  CUSTOMERS: "pos_customers",
+  SALES: "pos_sales",
+  PURCHASES: "pos_purchases"
+};
+
+function readStore(key) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeStore(key, data) {
+  localStorage.setItem(key, JSON.stringify(data));
+}
+
 const DB = {
+  // Product Methods
   async getItem(barcode) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/products?barcode=eq.${encodeURIComponent(barcode)}`, {
-      headers: getHeaders(false)
-    });
-    const rows = await res.json();
-    if (!rows || rows.length === 0) return null;
-    const r = rows[0];
-    return {
-      barcode: r.barcode,
-      description: r.description,
-      costPrice: Number(r.cost_price) || 0,
-      price: Number(r.price) || 0,
-      gstRate: Number(r.gst_rate) || 0,
-      stock: Number(r.stock) || 0,
-      updatedAt: r.updated_at
-    };
+    const products = readStore(STORAGE_KEYS.PRODUCTS);
+    return products[barcode] || null;
   },
 
   async getAllItems() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/products?select=*`, { headers: getHeaders(false) });
-    const rows = await res.json();
-    const map = {};
-    (rows || []).forEach(r => {
-      map[r.barcode] = {
-        barcode: r.barcode,
-        description: r.description,
-        costPrice: Number(r.cost_price) || 0,
-        price: Number(r.price) || 0,
-        gstRate: Number(r.gst_rate) || 0,
-        stock: Number(r.stock) || 0,
-        updatedAt: r.updated_at
-      };
-    });
-    return map;
+    return readStore(STORAGE_KEYS.PRODUCTS);
   },
 
   async saveItem(barcode, itemData) {
-    await fetch(`${SUPABASE_URL}/rest/v1/products`, {
-      method: "POST",
-      headers: { ...getHeaders(true), "Prefer": "resolution=merge-duplicates" },
-      body: JSON.stringify({
-        barcode,
-        description: itemData.description,
-        cost_price: itemData.costPrice || 0,
-        price: itemData.price || 0,
-        gst_rate: itemData.gstRate || 0,
-        stock: itemData.stock || 0,
-        updated_at: new Date().toISOString()
-      })
-    });
+    const products = readStore(STORAGE_KEYS.PRODUCTS);
+    products[barcode] = {
+      barcode,
+      description: itemData.description,
+      costPrice: Number(itemData.costPrice) || 0,
+      price: Number(itemData.price) || 0,
+      gstRate: Number(itemData.gstRate) || 0,
+      stock: Number(itemData.stock) || 0,
+      updatedAt: new Date().toISOString()
+    };
+    writeStore(STORAGE_KEYS.PRODUCTS, products);
   },
 
   async updateItem(barcode, partialData) {
-    const payload = { updated_at: new Date().toISOString() };
-    if (partialData.description !== undefined) payload.description = partialData.description;
-    if (partialData.costPrice !== undefined) payload.cost_price = partialData.costPrice;
-    if (partialData.price !== undefined) payload.price = partialData.price;
-    if (partialData.gstRate !== undefined) payload.gst_rate = partialData.gstRate;
-    if (partialData.stock !== undefined) payload.stock = partialData.stock;
+    const products = readStore(STORAGE_KEYS.PRODUCTS);
+    if (!products[barcode]) return;
 
-    await fetch(`${SUPABASE_URL}/rest/v1/products?barcode=eq.${encodeURIComponent(barcode)}`, {
-      method: "PATCH",
-      headers: getHeaders(true),
-      body: JSON.stringify(payload)
-    });
+    products[barcode] = {
+      ...products[barcode],
+      ...(partialData.description !== undefined && { description: partialData.description }),
+      ...(partialData.costPrice !== undefined && { costPrice: Number(partialData.costPrice) }),
+      ...(partialData.price !== undefined && { price: Number(partialData.price) }),
+      ...(partialData.gstRate !== undefined && { gstRate: Number(partialData.gstRate) }),
+      ...(partialData.stock !== undefined && { stock: Number(partialData.stock) }),
+      updatedAt: new Date().toISOString()
+    };
+    writeStore(STORAGE_KEYS.PRODUCTS, products);
   },
 
   // Customer Directory Methods
   async getCustomer(phone) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/customers?phone=eq.${encodeURIComponent(phone)}`, {
-      headers: getHeaders(true)
-    });
-    const rows = await res.json();
-    return rows && rows.length > 0 ? rows[0] : null;
+    const customers = readStore(STORAGE_KEYS.CUSTOMERS);
+    return customers[phone] || null;
   },
 
   async getAllCustomers() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/customers?select=*&order=total_spent.desc`, {
-      headers: getHeaders(true)
-    });
-    return (await res.json()) || [];
+    const customers = readStore(STORAGE_KEYS.CUSTOMERS);
+    return Object.values(customers).sort((a, b) => Number(b.total_spent) - Number(a.total_spent));
   },
 
   async upsertCustomer(phone, name, billTotal) {
-    const existing = await this.getCustomer(phone);
+    const customers = readStore(STORAGE_KEYS.CUSTOMERS);
+    const existing = customers[phone] || null;
     const totalSpent = (existing ? Number(existing.total_spent) : 0) + Number(billTotal);
     const visitCount = (existing ? Number(existing.visit_count) : 0) + 1;
 
-    await fetch(`${SUPABASE_URL}/rest/v1/customers`, {
-      method: "POST",
-      headers: { ...getHeaders(true), "Prefer": "resolution=merge-duplicates" },
-      body: JSON.stringify({
-        phone,
-        name: name || (existing ? existing.name : "Walk-in Customer"),
-        total_spent: totalSpent,
-        visit_count: visitCount,
-        last_visit: new Date().toISOString()
-      })
-    });
+    customers[phone] = {
+      phone,
+      name: name || (existing ? existing.name : "Walk-in Customer"),
+      total_spent: totalSpent,
+      visit_count: visitCount,
+      last_visit: new Date().toISOString()
+    };
+    writeStore(STORAGE_KEYS.CUSTOMERS, customers);
   },
 
   // Sales Methods
   async recordSale(billId, s) {
-    await fetch(`${SUPABASE_URL}/rest/v1/sales`, {
-      method: "POST",
-      headers: { ...getHeaders(true), "Prefer": "resolution=merge-duplicates" },
-      body: JSON.stringify({
-        bill_id: billId,
-        customer_phone: s.customerPhone,
-        customer_name: s.customerName,
-        timestamp: s.timestamp,
-        subtotal: s.subtotal,
-        discount: s.discount,
-        cgst: s.cgst,
-        sgst: s.sgst,
-        total: s.total,
-        profit: s.profit,
-        payment_status: s.paymentStatus || "Paid",
-        payment_mode: s.paymentMode || "UPI",
-        items: s.items
-      })
-    });
+    const sales = readStore(STORAGE_KEYS.SALES);
+    sales[billId] = {
+      billId: billId,
+      customerPhone: s.customerPhone,
+      customerName: s.customerName,
+      timestamp: s.timestamp,
+      subtotal: Number(s.subtotal) || 0,
+      discount: Number(s.discount) || 0,
+      cgst: Number(s.cgst) || 0,
+      sgst: Number(s.sgst) || 0,
+      total: Number(s.total) || 0,
+      profit: Number(s.profit) || 0,
+      paymentStatus: s.paymentStatus || "Paid",
+      paymentMode: s.paymentMode || "UPI",
+      items: s.items
+    };
+    writeStore(STORAGE_KEYS.SALES, sales);
   },
 
   async updateSale(billId, partialData) {
-    const payload = {};
-    if (partialData.paymentStatus !== undefined) payload.payment_status = partialData.paymentStatus;
-    if (partialData.paymentMode !== undefined) payload.payment_mode = partialData.paymentMode;
+    const sales = readStore(STORAGE_KEYS.SALES);
+    if (!sales[billId]) return;
 
-    await fetch(`${SUPABASE_URL}/rest/v1/sales?bill_id=eq.${encodeURIComponent(billId)}`, {
-      method: "PATCH",
-      headers: getHeaders(true),
-      body: JSON.stringify(payload)
-    });
+    sales[billId] = {
+      ...sales[billId],
+      ...(partialData.paymentStatus !== undefined && { paymentStatus: partialData.paymentStatus }),
+      ...(partialData.paymentMode !== undefined && { paymentMode: partialData.paymentMode })
+    };
+    writeStore(STORAGE_KEYS.SALES, sales);
   },
 
   async getSaleById(billId) {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/sales?bill_id=eq.${encodeURIComponent(billId)}`, {
-      headers: getHeaders(false)
-    });
-    const rows = await res.json();
-    if (!rows || rows.length === 0) return null;
-    const r = rows[0];
-    return {
-      billId: r.bill_id,
-      customerPhone: r.customer_phone,
-      customerName: r.customer_name,
-      timestamp: r.timestamp,
-      subtotal: Number(r.subtotal) || 0,
-      discount: Number(r.discount) || 0,
-      cgst: Number(r.cgst) || 0,
-      sgst: Number(r.sgst) || 0,
-      total: Number(r.total) || 0,
-      profit: Number(r.profit) || 0,
-      paymentStatus: r.payment_status,
-      paymentMode: r.payment_mode,
-      items: r.items
-    };
+    const sales = readStore(STORAGE_KEYS.SALES);
+    return sales[billId] || null;
   },
 
   async getAllSales() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/sales?select=*`, { headers: getHeaders(false) });
-    const rows = await res.json();
-    const map = {};
-    (rows || []).forEach(r => {
-      map[r.bill_id] = {
-        billId: r.bill_id,
-        customerPhone: r.customer_phone,
-        customerName: r.customer_name,
-        timestamp: r.timestamp,
-        subtotal: Number(r.subtotal) || 0,
-        discount: Number(r.discount) || 0,
-        cgst: Number(r.cgst) || 0,
-        sgst: Number(r.sgst) || 0,
-        total: Number(r.total) || 0,
-        profit: Number(r.profit) || 0,
-        paymentStatus: r.payment_status,
-        paymentMode: r.payment_mode,
-        items: r.items
-      };
-    });
-    return map;
+    return readStore(STORAGE_KEYS.SALES);
   },
 
   // Purchase Methods
   async recordPurchase(p) {
-    await fetch(`${SUPABASE_URL}/rest/v1/purchases`, {
-      method: "POST",
-      headers: getHeaders(true),
-      body: JSON.stringify({
-        purchase_id: p.purchaseId,
-        timestamp: p.timestamp,
-        supplier: p.supplier,
-        code: p.code,
-        description: p.description,
-        qty: p.qty,
-        unit_cost: p.unitCost,
-        total_cost: p.totalCost,
-        payment_status: p.paymentStatus,
-        payment_mode: p.paymentMode
-      })
-    });
+    const purchases = readStore(STORAGE_KEYS.PURCHASES);
+    purchases[p.purchaseId] = {
+      purchaseId: p.purchaseId,
+      timestamp: p.timestamp,
+      supplier: p.supplier,
+      code: p.code,
+      description: p.description,
+      qty: Number(p.qty) || 0,
+      unitCost: Number(p.unitCost) || 0,
+      totalCost: Number(p.totalCost) || 0,
+      paymentStatus: p.paymentStatus,
+      paymentMode: p.paymentMode
+    };
+    writeStore(STORAGE_KEYS.PURCHASES, purchases);
   },
 
   async getAllPurchases() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/purchases?select=*`, { headers: getHeaders(true) });
-    const rows = await res.json();
-    const map = {};
-    (rows || []).forEach(r => {
-      map[r.purchase_id] = {
-        purchaseId: r.purchase_id,
-        timestamp: r.timestamp,
-        supplier: r.supplier,
-        code: r.code,
-        description: r.description,
-        qty: Number(r.qty) || 0,
-        unitCost: Number(r.unit_cost) || 0,
-        totalCost: Number(r.total_cost) || 0,
-        paymentStatus: r.payment_status,
-        paymentMode: r.payment_mode
-      };
-    });
-    return map;
+    return readStore(STORAGE_KEYS.PURCHASES);
+  },
+
+  // Helper: Reset & Reload Temp Data anytime via browser console: DB.resetTestData()
+  resetTestData() {
+    Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    seedTempData();
+    location.reload();
   }
 };
+
+// Auto-seed temporary test data if localStorage is empty
+function seedTempData() {
+  const now = new Date().toISOString();
+
+  if (Object.keys(readStore(STORAGE_KEYS.PRODUCTS)).length === 0) {
+    writeStore(STORAGE_KEYS.PRODUCTS, {
+      "890101": {
+        barcode: "890101",
+        description: "Test Item A (5% GST)",
+        costPrice: 80,
+        price: 100,
+        gstRate: 5,
+        stock: 50,
+        updatedAt: now
+      },
+      "890102": {
+        barcode: "890102",
+        description: "Test Item B (12% GST)",
+        costPrice: 150,
+        price: 200,
+        gstRate: 12,
+        stock: 25,
+        updatedAt: now
+      },
+      "890103": {
+        barcode: "890103",
+        description: "Test Item C (18% GST)",
+        costPrice: 400,
+        price: 500,
+        gstRate: 18,
+        stock: 10,
+        updatedAt: now
+      }
+    });
+  }
+
+  if (Object.keys(readStore(STORAGE_KEYS.CUSTOMERS)).length === 0) {
+    writeStore(STORAGE_KEYS.CUSTOMERS, {
+      "9876543210": {
+        phone: "9876543210",
+        name: "Test Customer",
+        total_spent: 210,
+        visit_count: 1,
+        last_visit: now
+      }
+    });
+  }
+
+  if (Object.keys(readStore(STORAGE_KEYS.SALES)).length === 0) {
+    writeStore(STORAGE_KEYS.SALES, {
+      "BILL-1001": {
+        billId: "BILL-1001",
+        customerPhone: "9876543210",
+        customerName: "Test Customer",
+        timestamp: now,
+        subtotal: 200,
+        discount: 0,
+        cgst: 5,
+        sgst: 5,
+        total: 210,
+        profit: 40,
+        paymentStatus: "Paid",
+        paymentMode: "UPI",
+        items: [
+          { barcode: "890101", description: "Test Item A (5% GST)", qty: 2, price: 100, gstRate: 5 }
+        ]
+      }
+    });
+  }
+
+  if (Object.keys(readStore(STORAGE_KEYS.PURCHASES)).length === 0) {
+    writeStore(STORAGE_KEYS.PURCHASES, {
+      "PUR-1001": {
+        purchaseId: "PUR-1001",
+        timestamp: now,
+        supplier: "Test Supplier",
+        code: "890101",
+        description: "Test Item A (5% GST)",
+        qty: 50,
+        unitCost: 80,
+        totalCost: 4000,
+        paymentStatus: "Paid",
+        paymentMode: "UPI"
+      }
+    });
+  }
+}
+
+seedTempData();
+                       
