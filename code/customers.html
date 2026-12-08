@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>5. Customer Directory & Udhaar Reminders</title>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 850px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    .card { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); overflow-x: auto; }
+    input[type="text"] { width: 100%; padding: 9px; margin-bottom: 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 9px 8px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; }
+    .btn-wa { background: #16a34a; color: #fff; padding: 5px 10px; border-radius: 5px; text-decoration: none; font-weight: 600; font-size: 12px; display: inline-block; }
+  </style>
+</head>
+<body onload="enforceSecurity('staff')">
+  <nav>
+    <a href="index.html">1. Scan/Add</a>
+    <a href="inventory.html">2. Inventory 🔒</a>
+    <a href="billing.html">3. Live Bill</a>
+    <a href="purchase.html">4. Purchase 🔒</a>
+    <a href="customers.html" class="active">5. Customers</a>
+    <a href="summary.html">6. Summary 🔒</a>
+  </nav>
+
+  <div class="card">
+    <h3 style="margin-top:0;">👥 Customer Directory & Repeat Buyers</h3>
+    <input type="text" id="custSearch" placeholder="Search by customer name or phone number..." oninput="renderCustomers()" />
+    <table>
+      <thead>
+        <tr>
+          <th>Customer Name</th>
+          <th>WhatsApp Number</th>
+          <th>Visits</th>
+          <th>Lifetime Spend</th>
+          <th>Pending Udhaar</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="custBody"><tr><td colspan="6">Loading customers...</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    let customersList = [];
+    let pendingByPhone = {};
+
+    async function loadDirectory() {
+      const [customers, sales] = await Promise.all([DB.getAllCustomers(), DB.getAllSales()]);
+      customersList = customers;
+
+      pendingByPhone = {};
+      Object.values(sales).forEach(s => {
+        if (s.paymentStatus === 'Pending' && s.customerPhone) {
+          pendingByPhone[s.customerPhone] = (pendingByPhone[s.customerPhone] || 0) + s.total;
+        }
+      });
+
+      renderCustomers();
+    }
+
+    function renderCustomers() {
+      const q = document.getElementById('custSearch').value.toLowerCase();
+      const tbody = document.getElementById('custBody');
+      tbody.innerHTML = '';
+
+      customersList.forEach(c => {
+        if (!c.name.toLowerCase().includes(q) && !c.phone.includes(q)) return;
+        const due = pendingByPhone[c.phone] || 0;
+
+        const msg = due > 0
+          ? `Hello ${c.name}, a gentle reminder from *${STORE_NAME}* regarding your pending balance of *₹${due.toFixed(2)}*. Thank you!`
+          : `Hello ${c.name}, thank you for visiting *${STORE_NAME}*! ⭐ Leave us a quick review: ${REVIEW_URL}`;
+
+        tbody.innerHTML += `
+          <tr>
+            <td><strong>${c.name}</strong></td>
+            <td>+${c.phone}</td>
+            <td>${c.visit_count}</td>
+            <td>₹${Number(c.total_spent).toFixed(2)}</td>
+            <td style="color:${due > 0 ? '#dc2626' : '#059669'}; font-weight:700;">₹${due.toFixed(2)}</td>
+            <td><a class="btn-wa" target="_blank" href="https://wa.me/${c.phone}?text=${encodeURIComponent(msg)}">${due > 0 ? '💬 Remind Due' : '💬 WhatsApp'}</a></td>
+          </tr>
+        `;
+      });
+
+      if (!tbody.innerHTML) {
+        tbody.innerHTML = '<tr><td colspan="6">No customers found yet.</td></tr>';
+      }
+    }
+
+    loadDirectory();
+  </script>
+</body>
+</html>

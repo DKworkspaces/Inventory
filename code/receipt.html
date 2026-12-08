@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tax Invoice / Digital Receipt</title>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 480px; margin: 15px auto; padding: 0 12px; background: #f1f5f9; }
+    .receipt { background: #fff; padding: 20px; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+    .header { text-align: center; border-bottom: 2px dashed #cbd5e1; padding-bottom: 12px; margin-bottom: 12px; }
+    .header h2 { margin: 0; font-size: 20px; }
+    .store-sub { font-size: 12px; color: #475569; margin-top: 3px; }
+    .meta { font-size: 12px; color: #334155; margin-top: 8px; line-height: 1.5; text-align: left; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { padding: 7px 4px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th:last-child, td:last-child { text-align: right; }
+    .summary-rows { margin-top: 10px; font-size: 13px; }
+    .summary-rows div { display: flex; justify-content: space-between; padding: 3px 0; color: #334155; }
+    .grand-total { display: flex; justify-content: space-between; font-size: 18px; font-weight: 800; margin-top: 8px; padding-top: 8px; border-top: 2px solid #0f172a; color: #0f172a; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-weight: 700; font-size: 11px; }
+    .badge-paid { background: #dcfce7; color: #15803d; }
+    .badge-pending { background: #fee2e2; color: #b91c1c; }
+    .footer { text-align: center; font-size: 12px; color: #64748b; margin-top: 16px; border-top: 1px dashed #cbd5e1; padding-top: 10px; }
+    .btn { display: block; width: 100%; padding: 12px; margin-top: 10px; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box; }
+    .btn-upi { background: #059669; }
+    .btn-review { background: #f59e0b; color: #111; }
+
+    /* Thermal 80mm & A4 Print Formatting */
+    @media print {
+      @page { size: 80mm auto; margin: 2mm; }
+      .btn { display: none !important; }
+      body { background: #fff; margin: 0; padding: 0; max-width: 80mm; }
+      .receipt { box-shadow: none; padding: 4px; border-radius: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="receipt">
+    <div class="header">
+      <h2 id="storeTitle">TAX INVOICE</h2>
+      <div class="store-sub" id="storeAddress"></div>
+      <div class="store-sub" id="storeGstin"></div>
+      <div class="meta" id="billMeta">Loading bill details...</div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th>Qty</th>
+          <th>Rate</th>
+          <th>GST</th>
+          <th>Amount</th>
+        </tr>
+      </thead>
+      <tbody id="billItems"></tbody>
+    </table>
+
+    <div class="summary-rows">
+      <div><span>Taxable Subtotal:</span><span id="subTotal">₹0.00</span></div>
+      <div id="discountRow" style="display:none; color:#059669;"><span>Discount:</span><span id="discountVal">- ₹0.00</span></div>
+      <div id="cgstRow" style="display:none;"><span>CGST:</span><span id="cgstVal">₹0.00</span></div>
+      <div id="sgstRow" style="display:none;"><span>SGST:</span><span id="sgstVal">₹0.00</span></div>
+    </div>
+
+    <div class="grand-total">
+      <span>Grand Total</span>
+      <span id="billTotal">₹0.00</span>
+    </div>
+
+    <div class="footer">
+      Thank you for shopping with us!<br>
+      <small>Computer-generated digital invoice</small>
+    </div>
+
+    <a id="upiPayBtn" href="#" class="btn btn-upi">💳 Pay via UPI App</a>
+    <a id="reviewLinkBtn" href="#" target="_blank" class="btn btn-review">⭐ Rate Us / Leave a Review</a>
+    <button class="btn" onclick="window.print()">🖨️ Print Receipt / Save PDF</button>
+  </div>
+
+  <script>
+    document.getElementById('storeTitle').textContent = STORE_NAME.toUpperCase();
+    if (typeof STORE_ADDRESS !== 'undefined' && STORE_ADDRESS) {
+      document.getElementById('storeAddress').textContent = STORE_ADDRESS;
+    }
+    if (typeof STORE_GSTIN !== 'undefined' && STORE_GSTIN) {
+      document.getElementById('storeGstin').textContent = `GSTIN: ${STORE_GSTIN}`;
+    }
+    document.getElementById('reviewLinkBtn').href = REVIEW_URL;
+
+    async function loadReceipt() {
+      const params = new URLSearchParams(window.location.search);
+      const billId = params.get('bill');
+
+      if (!billId) {
+        document.getElementById('billMeta').textContent = '❌ Invalid or missing Bill ID.';
+        return;
+      }
+
+      const sale = await DB.getSaleById(billId);
+      if (!sale) {
+        document.getElementById('billMeta').textContent = `❌ Bill "${billId}" not found in database.`;
+        return;
+      }
+
+      const isPaid = (sale.paymentStatus || 'Paid') === 'Paid';
+      const badgeHtml = `<span class="badge ${isPaid ? 'badge-paid' : 'badge-pending'}">${sale.paymentStatus || 'Paid'} (${sale.paymentMode || 'UPI'})</span>`;
+
+      document.getElementById('billMeta').innerHTML = `
+        <strong>Invoice No:</strong> ${sale.billId}<br>
+        <strong>Date:</strong> ${new Date(sale.timestamp).toLocaleString('en-IN')}<br>
+        ${sale.customerName ? `<strong>Customer:</strong> ${sale.customerName}<br>` : ''}
+        ${sale.customerPhone ? `<strong>Mobile:</strong> +${sale.customerPhone}<br>` : ''}
+        <strong>Payment:</strong> ${badgeHtml}
+      `;
+
+      const tbody = document.getElementById('billItems');
+      tbody.innerHTML = '';
+
+      Object.values(sale.items || {}).forEach(item => {
+        const lineTotal = Number(item.price) * Number(item.qty);
+        tbody.innerHTML += `
+          <tr>
+            <td>${item.description}</td>
+            <td>${item.qty}</td>
+            <td>₹${Number(item.price).toFixed(2)}</td>
+            <td>${Number(item.gstRate || 0)}%</td>
+            <td>₹${lineTotal.toFixed(2)}</td>
+          </tr>
+        `;
+      });
+
+      document.getElementById('subTotal').textContent = `₹${Number(sale.subtotal || sale.total).toFixed(2)}`;
+
+      if (sale.discount > 0) {
+        document.getElementById('discountRow').style.display = 'flex';
+        document.getElementById('discountVal').textContent = `- ₹${Number(sale.discount).toFixed(2)}`;
+      }
+      if (sale.cgst > 0 || sale.sgst > 0) {
+        document.getElementById('cgstRow').style.display = 'flex';
+        document.getElementById('cgstVal').textContent = `₹${Number(sale.cgst).toFixed(2)}`;
+        document.getElementById('sgstRow').style.display = 'flex';
+        document.getElementById('sgstVal').textContent = `₹${Number(sale.sgst).toFixed(2)}`;
+      }
+
+      const totalAmount = Number(sale.total);
+      document.getElementById('billTotal').textContent = `₹${totalAmount.toFixed(2)}`;
+
+      const upiBtn = document.getElementById('upiPayBtn');
+      if (isPaid) {
+        upiBtn.style.display = 'none';
+      } else {
+        const upiParams = new URLSearchParams({
+          pa: MERCHANT_UPI_ID,
+          pn: STORE_NAME,
+          am: totalAmount.toFixed(2),
+          cu: 'INR',
+          tn: `Bill ${sale.billId}`
+        });
+        upiBtn.href = `upi://pay?${upiParams.toString()}`;
+        upiBtn.textContent = `💳 Pay ₹${totalAmount.toFixed(2)} via UPI App`;
+      }
+    }
+
+    loadReceipt();
+  </script>
+</body>
+</html>

@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>POS Live Video Billing</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    .card { background: #fff; padding: 14px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 12px; }
+    
+    /* Live Video Scanner Box */
+    #videoScannerWrap { position: relative; background: #000; border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+    #reader { width: 100%; }
+    .cam-controls { display: flex; gap: 8px; margin-bottom: 8px; }
+    .btn { display: block; width: 100%; padding: 11px; text-align: center; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; box-sizing: border-box; text-decoration: none; }
+    .btn-green { background: #059669; }
+    .btn-red { background: #dc2626; }
+    .btn-wa { background: #16a34a; margin-top: 10px; font-size: 15px; }
+    .btn-dark { background: #334155; margin-top: 8px; }
+
+    input[type="text"], input[type="tel"], input[type="number"], select {
+      width: 100%; padding: 9px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box; background: #fff;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    @media (max-width: 540px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { padding: 8px 5px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; }
+    .totals-panel { background: #f8fafc; padding: 10px; border-radius: 6px; margin-top: 10px; font-size: 14px; border: 1px solid #e2e8f0; }
+    .totals-row { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    .totals-row.grand { font-size: 1.2rem; font-weight: 800; color: #0f172a; border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 6px; }
+    .status { text-align: center; font-weight: 600; color: #059669; font-size: 13px; }
+    .cust-badge { font-size: 12px; color: #1d4ed8; font-weight: 600; margin-top: 4px; }
+
+    .pay-toggle-group { display: flex; gap: 8px; margin-top: 8px; justify-content: center; flex-wrap: wrap; }
+    .pill-btn { padding: 7px 12px; border-radius: 20px; border: 2px solid #cbd5e1; background: #fff; font-weight: 700; font-size: 12px; cursor: pointer; }
+    .pill-btn.active-paid { background: #dcfce7; border-color: #16a34a; color: #15803d; }
+    .pill-btn.active-pending { background: #fee2e2; border-color: #dc2626; color: #b91c1c; }
+
+    #postSaleBox { display: none; border: 2px solid #2563eb; background: #f8fafc; }
+    .qr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
+    @media (max-width: 520px) { .qr-grid { grid-template-columns: 1fr; } }
+    .qr-card { background: #fff; padding: 12px; border-radius: 8px; text-align: center; border: 1px solid #cbd5e1; }
+    .qr-card.upi { border: 2px solid #059669; background: #ecfdf5; }
+    .qr-card.review { border: 2px dashed #f59e0b; background: #fffbeb; }
+    .qr-box { display: inline-block; padding: 8px; background: #fff; border-radius: 8px; margin: 6px 0; }
+  </style>
+</head>
+<body onload="enforceSecurity('staff')">
+  <nav>
+    <a href="index.html">1. Scan/Add</a>
+    <a href="inventory.html">2. Inventory 🔒</a>
+    <a href="billing.html" class="active">3. Live Bill</a>
+    <a href="purchase.html">4. Purchase 🔒</a>
+    <a href="customers.html">5. Customers</a>
+    <a href="summary.html">6. Summary 🔒</a>
+  </nav>
+
+  <!-- 1. Continuous Multi-Item Live Video Scanner + USB/Manual Input -->
+  <div class="card">
+    <div class="cam-controls">
+      <button id="startCamBtn" class="btn btn-green" onclick="startLiveScanner()">🎥 Start Live Video Scanner</button>
+      <button id="stopCamBtn" class="btn btn-red" style="display:none;" onclick="stopLiveScanner()">⏹ Stop Camera</button>
+    </div>
+
+    <div id="videoScannerWrap" style="display:none;">
+      <div id="reader"></div>
+    </div>
+
+    <!-- Fast USB/Bluetooth Barcode Gun or Manual Entry -->
+    <div style="display:flex; gap:6px; margin-top:6px;">
+      <input type="text" id="manualBarcode" placeholder="Or scan with USB/Bluetooth barcode gun / type barcode & press Enter..." onkeydown="if(event.key==='Enter') handleScannedCode(this.value)" />
+      <button class="btn" style="width:auto; padding:0 16px;" onclick="handleScannedCode(document.getElementById('manualBarcode').value)">Add</button>
+    </div>
+
+    <div id="status" class="status" style="margin-top:8px;">Tap "Start Live Video Scanner" to scan multiple items continuously</div>
+  </div>
+
+  <!-- 2. Active Cart, Customer Auto-Fill, Discount & GST -->
+  <div class="card">
+    <strong>Current Bill</strong>
+    <table>
+      <thead>
+        <tr><th>Item</th><th>Rate</th><th>GST</th><th>Qty</th><th>Amount</th><th></th></tr>
+      </thead>
+      <tbody id="cartBody"></tbody>
+    </table>
+
+    <!-- Discount & Payment Inputs -->
+    <div class="grid-3" style="margin-top: 12px; border-top: 1px solid #e2e8f0; padding-top: 10px;">
+      <div>
+        <label><strong>🎁 Discount (₹):</strong></label>
+        <input type="number" id="discountInput" value="0" min="0" step="1" oninput="renderCart()" />
+      </div>
+      <div>
+        <label><strong>💰 Payment Status/Mode:</strong></label>
+        <select id="paymentSelection">
+          <option value="Paid|UPI">✅ Paid (UPI)</option>
+          <option value="Paid|Cash">💵 Paid (Cash)</option>
+          <option value="Pending|UPI">⏳ Pending (UPI QR)</option>
+          <option value="Pending|Credit">📒 Pending (Udhaar)</option>
+        </select>
+      </div>
+      <div>
+        <label><strong>📱 Customer Mobile:</strong></label>
+        <input type="tel" id="custPhone" placeholder="10-digit number" maxlength="15" oninput="lookupCustomerByPhone()" />
+      </div>
+    </div>
+
+    <div style="margin-top:8px;">
+      <label><strong>👤 Customer Name (Auto-fills for repeat buyers):</strong></label>
+      <input type="text" id="custName" placeholder="Customer Name" />
+      <div id="custHistoryBadge" class="cust-badge"></div>
+    </div>
+
+    <!-- GST & Grand Total Breakdown -->
+    <div class="totals-panel">
+      <div class="totals-row"><span>Taxable Subtotal:</span><span id="subTotalText">₹0.00</span></div>
+      <div class="totals-row"><span>Discount:</span><span id="discountText">- ₹0.00</span></div>
+      <div class="totals-row"><span>CGST:</span><span id="cgstText">₹0.00</span></div>
+      <div class="totals-row"><span>SGST:</span><span id="sgstText">₹0.00</span></div>
+      <div class="totals-row grand"><span>Grand Total:</span><span id="grandTotal">₹0.00</span></div>
+    </div>
+
+    <button class="btn btn-green" style="margin-top:12px;" onclick="completeSale()">✅ Complete Sale & Generate QR</button>
+  </div>
+
+  <!-- 3. Post-Sale Live Payment Toggle, Dynamic UPI QR, Review QR & WhatsApp -->
+  <div class="card" id="postSaleBox">
+    <p id="saleSummaryText" style="text-align:center; font-size:14px; font-weight:700; color:#0f172a; margin:0;"></p>
+
+    <div style="text-align:center; margin-top:8px; padding:8px; background:#fff; border-radius:8px; border:1px solid #e2e8f0;">
+      <small style="font-weight:700; color:#475569;">LIVE PAYMENT STATUS (Tap to Toggle):</small>
+      <div class="pay-toggle-group">
+        <button id="togPaidUpi" class="pill-btn" onclick="toggleSalePayment('Paid', 'UPI')">✅ Paid (UPI)</button>
+        <button id="togPaidCash" class="pill-btn" onclick="toggleSalePayment('Paid', 'Cash')">💵 Paid (Cash)</button>
+        <button id="togPending" class="pill-btn" onclick="toggleSalePayment('Pending', 'UPI')">⏳ Pending</button>
+      </div>
+    </div>
+
+    <div class="qr-grid">
+      <div class="qr-card upi">
+        <h4 style="margin:0; color:#047857;">💳 Scan to Pay via UPI</h4>
+        <p id="upiAmountLabel" style="margin:4px 0; font-size:18px; font-weight:800; color:#065f46;"></p>
+        <div id="upiQrCanvas" class="qr-box"></div>
+        <div style="font-size:11px; color:#047857;">GPay • PhonePe • Paytm • BHIM</div>
+      </div>
+
+      <div class="qr-card review">
+        <h4 style="margin:0; color:#b45309;">⭐ Scan to Leave Review</h4>
+        <p style="margin:4px 0; font-size:12px; color:#78350f;">Rate your shopping experience</p>
+        <div id="reviewQrCanvas" class="qr-box"></div>
+        <div style="font-size:11px; color:#b45309;">Thank you for your feedback!</div>
+      </div>
+    </div>
+
+    <a id="whatsappSendBtn" href="#" target="_blank" class="btn btn-wa">💬 Send Digital Bill on WhatsApp</a>
+    <button class="btn btn-dark" onclick="resetForNextCustomer()">➕ Start Next Customer Bill</button>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let cart = {};
+    let activeSale = null;
+    let html5QrScanner = null;
+    let lastScannedCode = "";
+    let lastScannedTime = 0;
+
+    // Audio beep on successful barcode scan
+    function playBeep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.12);
+      } catch (e) {}
+    }
+
+    // Start Continuous Video Scanner for Multiple Items in One Go
+    async function startLiveScanner() {
+      $('videoScannerWrap').style.display = 'block';
+      $('startCamBtn').style.display = 'none';
+      $('stopCamBtn').style.display = 'block';
+      $('status').textContent = '🎥 Camera active! Hold barcodes in front of the camera one by one...';
+
+      html5QrScanner = new Html5Qrcode("reader");
+      try {
+        await html5QrScanner.start(
+          { facingMode: "environment" },
+          { fps: 12, qrbox: { width: 260, height: 140 } },
+          (decodedText) => {
+            const now = Date.now();
+            // 1.8-second cooldown prevents accidental double-scan of the same item while moving hand
+            if (decodedText === lastScannedCode && (now - lastScannedTime) < 1800) return;
+            lastScannedCode = decodedText;
+            lastScannedTime = now;
+            handleScannedCode(decodedText);
+          },
+          () => {}
+        );
+      } catch (err) {
+        $('status').textContent = '❌ Camera error: Ensure HTTPS permission is granted.';
+      }
+    }
+
+    async function stopLiveScanner() {
+      if (html5QrScanner) {
+        await html5QrScanner.stop();
+        html5QrScanner.clear();
+        html5QrScanner = null;
+      }
+      $('videoScannerWrap').style.display = 'none';
+      $('startCamBtn').style.display = 'block';
+      $('stopCamBtn').style.display = 'none';
+      $('status').textContent = 'Camera stopped.';
+    }
+
+    async function handleScannedCode(rawCode) {
+      const code = rawCode.trim();
+      if (!code) return;
+      $('manualBarcode').value = '';
+
+      if (cart[code]) {
+        cart[code].qty += 1;
+        playBeep();
+        $('status').textContent = `✅ +1 ${cart[code].description} (Qty: ${cart[code].qty})`;
+        renderCart();
+        return;
+      }
+
+      $('status').textContent = `🔍 Looking up ${code}...`;
+      const item = await DB.getItem(code);
+      if (!item) {
+        $('status').textContent = `❌ Item ${code} not found! Add it on Page 1 first.`;
+        return;
+      }
+
+      playBeep();
+      cart[code] = {
+        description: item.description,
+        costPrice: item.costPrice,
+        price: item.price,
+        gstRate: item.gstRate,
+        qty: 1,
+        currentStock: item.stock
+      };
+      $('status').textContent = `✅ Added: ${item.description}`;
+      renderCart();
+    }
+
+    // Customer Directory Auto-Fill for Repeat Buyers
+    let lookupTimer = null;
+    function lookupCustomerByPhone() {
+      clearTimeout(lookupTimer);
+      const digits = $('custPhone').value.replace(/\D/g, '');
+      if (digits.length < 10) {
+        $('custHistoryBadge').textContent = '';
+        return;
+      }
+      const phone = digits.length === 10 ? '91' + digits : digits;
+      lookupTimer = setTimeout(async () => {
+        const cust = await DB.getCustomer(phone);
+        if (cust) {
+          $('custName').value = cust.name;
+          $('custHistoryBadge').textContent = `🌟 Repeat Buyer: ${cust.name} (${cust.visit_count} visits • Lifetime Spend: ₹${Number(cust.total_spent).toFixed(0)})`;
+        } else {
+          $('custHistoryBadge').textContent = '🆕 New Customer (Will be saved to directory)';
+        }
+      }, 300);
+    }
+
+    function calculateTotals() {
+      let subtotal = 0;
+      let totalGst = 0;
+      let totalCost = 0;
+
+      Object.values(cart).forEach(item => {
+        const lineBase = item.price * item.qty;
+        const lineGst = lineBase * (item.gstRate / 100);
+        subtotal += lineBase;
+        totalGst += lineGst;
+        totalCost += item.costPrice * item.qty;
+      });
+
+      const discount = Math.min(subtotal, Math.max(0, parseFloat($('discountInput').value) || 0));
+      const taxableAfterDiscount = Math.max(0, subtotal - discount);
+      const gstRatio = subtotal > 0 ? (taxableAfterDiscount / subtotal) : 0;
+      const adjustedGst = totalGst * gstRatio;
+      const cgst = adjustedGst / 2;
+      const sgst = adjustedGst / 2;
+      const grandTotal = taxableAfterDiscount + adjustedGst;
+      const profit = taxableAfterDiscount - totalCost;
+
+      return { subtotal, discount, cgst, sgst, grandTotal, profit };
+    }
+
+    function renderCart() {
+      const tbody = $('cartBody');
+      tbody.innerHTML = '';
+
+      Object.entries(cart).forEach(([code, item]) => {
+        const lineAmount = item.price * item.qty;
+        tbody.innerHTML += `
+          <tr>
+            <td>${item.description}<br><small style="color:#64748b;">${code}</small></td>
+            <td>₹${item.price.toFixed(2)}</td>
+            <td>${item.gstRate}%</td>
+            <td>
+              <button onclick="changeQty('${code}', -1)">-</button>
+              <strong> ${item.qty} </strong>
+              <button onclick="changeQty('${code}', 1)">+</button>
+            </td>
+            <td>₹${lineAmount.toFixed(2)}</td>
+            <td><button onclick="delete cart['${code}'];renderCart();">✕</button></td>
+          </tr>
+        `;
+      });
+
+      const t = calculateTotals();
+      $('subTotalText').textContent = `₹${t.subtotal.toFixed(2)}`;
+      $('discountText').textContent = `- ₹${t.discount.toFixed(2)}`;
+      $('cgstText').textContent = `₹${t.cgst.toFixed(2)}`;
+      $('sgstText').textContent = `₹${t.sgst.toFixed(2)}`;
+      $('grandTotal').textContent = `₹${t.grandTotal.toFixed(2)}`;
+    }
+
+    function changeQty(code, delta) {
+      cart[code].qty += delta;
+      if (cart[code].qty <= 0) delete cart[code];
+      renderCart();
+    }
+
+    function formatWhatsAppNumber(raw) {
+      let digits = raw.replace(/\D/g, '');
+      if (digits.length === 10) digits = '91' + digits;
+      return digits;
+    }
+
+    function buildUpiUri(amount, billId) {
+      const params = new URLSearchParams({
+        pa: MERCHANT_UPI_ID,
+        pn: STORE_NAME,
+        am: amount.toFixed(2),
+        cu: 'INR',
+        tn: `Bill ${billId}`
+      });
+      return `upi://pay?${params.toString()}`;
+    }
+
+    function updateWhatsAppLink() {
+      if (!activeSale) return;
+      const { billId, waPhone, customerName, dateStr, itemLines, totals, paymentStatus, paymentMode } = activeSale;
+      const receiptUrl = new URL(`receipt.html?bill=${encodeURIComponent(billId)}`, window.location.href).href;
+
+      const waMessage = 
+        `🧾 *${STORE_NAME} - Tax Invoice*\n` +
+        `Bill No: *${billId}* | Date: ${dateStr}\n` +
+        `Customer: ${customerName}\n` +
+        `Payment: *${paymentStatus} (${paymentMode})*\n\n` +
+        `${itemLines.join('\n')}\n\n` +
+        `Subtotal: ₹${totals.subtotal.toFixed(2)}\n` +
+        (totals.discount > 0 ? `Discount: -₹${totals.discount.toFixed(2)}\n` : '') +
+        ((totals.cgst + totals.sgst) > 0 ? `GST (CGST+SGST): ₹${(totals.cgst + totals.sgst).toFixed(2)}\n` : '') +
+        `*Grand Total: ₹${totals.grandTotal.toFixed(2)}*\n\n` +
+        `📄 View / Print Digital Receipt:\n${receiptUrl}\n\n` +
+        `⭐ Leave us a review:\n${REVIEW_URL}`;
+
+      $('whatsappSendBtn').href = `https://wa.me/${waPhone}?text=${encodeURIComponent(waMessage)}`;
+    }
+
+    function highlightPaymentPill(status, mode) {
+      $('togPaidUpi').className = 'pill-btn' + (status === 'Paid' && mode === 'UPI' ? ' active-paid' : '');
+      $('togPaidCash').className = 'pill-btn' + (status === 'Paid' && mode === 'Cash' ? ' active-paid' : '');
+      $('togPending').className = 'pill-btn' + (status === 'Pending' ? ' active-pending' : '');
+    }
+
+    async function toggleSalePayment(newStatus, newMode) {
+      if (!activeSale) return;
+      activeSale.paymentStatus = newStatus;
+      activeSale.paymentMode = newMode;
+      await DB.updateSale(activeSale.billId, { paymentStatus: newStatus, paymentMode: newMode });
+      highlightPaymentPill(newStatus, newMode);
+      updateWhatsAppLink();
+      $('status').textContent = `✅ Payment updated to ${newStatus} (${newMode})`;
+    }
+
+    async function completeSale() {
+      const entries = Object.entries(cart);
+      if (entries.length === 0) return alert('Cart is empty!');
+
+      const waPhone = formatWhatsAppNumber($('custPhone').value.trim());
+      if (waPhone.length < 10) {
+        alert('Please enter a valid 10-digit customer WhatsApp number.');
+        $('custPhone').focus();
+        return;
+      }
+      const customerName = $('custName').value.trim() || 'Valued Customer';
+      const [paymentStatus, paymentMode] = $('paymentSelection').value.split('|');
+      const totals = calculateTotals();
+
+      $('status').textContent = '⏳ Saving invoice, updating customer & generating QR...';
+      const now = new Date();
+      const billId = 'INV-' + now.getTime().toString().slice(-6);
+      let itemLines = [];
+
+      for (const [code, item] of entries) {
+        itemLines.push(`• ${item.description} (${item.qty} x ₹${item.price}) = ₹${(item.price * item.qty).toFixed(2)}`);
+        const newStock = Math.max(0, item.currentStock - item.qty);
+        await DB.updateItem(code, { stock: newStock });
+      }
+
+      await DB.recordSale(billId, {
+        billId,
+        customerPhone: waPhone,
+        customerName,
+        timestamp: now.toISOString(),
+        subtotal: totals.subtotal,
+        discount: totals.discount,
+        cgst: totals.cgst,
+        sgst: totals.sgst,
+        total: totals.grandTotal,
+        profit: totals.profit,
+        paymentStatus,
+        paymentMode,
+        items: cart
+      });
+
+      await DB.upsertCustomer(waPhone, customerName, totals.grandTotal);
+
+      activeSale = {
+        billId,
+        waPhone,
+        customerName,
+        dateStr: now.toLocaleDateString('en-IN'),
+        itemLines,
+        totals,
+        paymentStatus,
+        paymentMode
+      };
+
+      const upiBox = $('upiQrCanvas');
+      upiBox.innerHTML = '';
+      new QRCode(upiBox, { text: buildUpiUri(totals.grandTotal, billId), width: 175, height: 175 });
+      $('upiAmountLabel').textContent = `₹${totals.grandTotal.toFixed(2)}`;
+
+      const revBox = $('reviewQrCanvas');
+      revBox.innerHTML = '';
+      new QRCode(revBox, { text: REVIEW_URL, width: 175, height: 175 });
+
+      highlightPaymentPill(paymentStatus, paymentMode);
+      updateWhatsAppLink();
+
+      $('saleSummaryText').textContent = `Bill ${billId} • ${customerName} (+${waPhone})`;
+      $('postSaleBox').style.display = 'block';
+      $('status').textContent = `✅ Bill ${billId} completed!`;
+    }
+
+    function resetForNextCustomer() {
+      cart = {};
+      activeSale = null;
+      $('discountInput').value = 0;
+      $('custPhone').value = '';
+      $('custName').value = '';
+      $('custHistoryBadge').textContent = '';
+      renderCart();
+      $('postSaleBox').style.display = 'none';
+      $('status').textContent = 'Ready for next customer.';
+    }
+  </script>
+</body>
+</html>

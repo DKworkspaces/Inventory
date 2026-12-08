@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2. Owner Inventory & Margin Manager</title>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 920px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    .card { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); overflow-x: auto; }
+    .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
+    input[type="text"] { flex: 1; min-width: 200px; padding: 9px; border: 1px solid #cbd5e1; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; }
+    .num-input { width: 65px; padding: 5px; border: 1px solid #cbd5e1; border-radius: 4px; }
+    .btn-save { background: #059669; color: #fff; border: none; padding: 6px 10px; border-radius: 4px; cursor: pointer; font-weight: 600; }
+    .btn-lock { background: #475569; color: #fff; border: none; padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  </style>
+</head>
+<body onload="enforceSecurity('owner')">
+  <nav>
+    <a href="index.html">1. Scan/Add</a>
+    <a href="inventory.html" class="active">2. Inventory 🔒</a>
+    <a href="billing.html">3. Live Bill</a>
+    <a href="purchase.html">4. Purchase 🔒</a>
+    <a href="customers.html">5. Customers</a>
+    <a href="summary.html">6. Summary 🔒</a>
+  </nav>
+
+  <div class="card">
+    <div class="top-bar">
+      <h3 style="margin:0;">📦 Owner Inventory, Cost & Margin Manager</h3>
+      <button class="btn-lock" onclick="logoutRole()">🔒 Lock Owner Session</button>
+    </div>
+    <input type="text" id="searchBox" style="width:100%; margin-bottom:12px;" placeholder="Search by barcode or product description..." oninput="renderTable()" />
+    <table>
+      <thead>
+        <tr>
+          <th>Barcode</th>
+          <th>Description</th>
+          <th>Cost (₹)</th>
+          <th>Sell (₹)</th>
+          <th>Margin</th>
+          <th>GST %</th>
+          <th>Stock</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody id="invBody"><tr><td colspan="8">Loading inventory...</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    let allProducts = {};
+
+    async function loadInventory() {
+      allProducts = await DB.getAllItems();
+      renderTable();
+    }
+
+    function renderTable() {
+      const q = document.getElementById('searchBox').value.toLowerCase();
+      const tbody = document.getElementById('invBody');
+      tbody.innerHTML = '';
+
+      Object.entries(allProducts).forEach(([code, item]) => {
+        if (!code.toLowerCase().includes(q) && !item.description.toLowerCase().includes(q)) return;
+        const margin = item.price - item.costPrice;
+        const pct = item.price > 0 ? ((margin / item.price) * 100).toFixed(0) : 0;
+
+        tbody.innerHTML += `
+          <tr>
+            <td><strong>${code}</strong></td>
+            <td><input type="text" id="desc_${code}" value="${item.description}" style="padding:5px; width:140px;" /></td>
+            <td><input type="number" id="cost_${code}" class="num-input" step="0.01" value="${item.costPrice}" /></td>
+            <td><input type="number" id="price_${code}" class="num-input" step="0.01" value="${item.price}" /></td>
+            <td style="color:${margin >= 0 ? '#059669' : '#dc2626'}; font-weight:700;">₹${margin.toFixed(1)} (${pct}%)</td>
+            <td><input type="number" id="gst_${code}" class="num-input" style="width:48px;" value="${item.gstRate}" /></td>
+            <td><input type="number" id="stock_${code}" class="num-input" style="width:55px;" value="${item.stock}" /></td>
+            <td><button class="btn-save" onclick="updateRow('${code}')">Save</button></td>
+          </tr>
+        `;
+      });
+    }
+
+    async function updateRow(code) {
+      const description = document.getElementById(`desc_${code}`).value.trim();
+      const costPrice = parseFloat(document.getElementById(`cost_${code}`).value) || 0;
+      const price = parseFloat(document.getElementById(`price_${code}`).value) || 0;
+      const gstRate = parseFloat(document.getElementById(`gst_${code}`).value) || 0;
+      const stock = parseInt(document.getElementById(`stock_${code}`).value) || 0;
+
+      await DB.updateItem(code, { description, costPrice, price, gstRate, stock });
+      allProducts[code] = { ...allProducts[code], description, costPrice, price, gstRate, stock };
+      renderTable();
+      alert(`✅ Updated ${description}!`);
+    }
+
+    loadInventory();
+  </script>
+</body>
+</html>

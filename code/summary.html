@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>6. Owner Analytics, Profit & Charts</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 940px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .stat-card { background: #fff; padding: 14px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); border-left: 4px solid #2563eb; }
+    .stat-card.green { border-left-color: #059669; }
+    .stat-card.purple { border-left-color: #7c3aed; }
+    .stat-card.amber { border-left-color: #d97706; }
+    .stat-card.red { border-left-color: #dc2626; }
+    .stat-card small { color: #64748b; font-weight: 700; font-size: 11px; text-transform: uppercase; }
+    .stat-card h2 { margin: 5px 0 3px; color: #0f172a; font-size: 1.25rem; }
+    .stat-card .sub { font-size: 11px; color: #475569; font-weight: 600; }
+
+    .charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+    @media (max-width: 700px) { .charts-grid { grid-template-columns: 1fr; } }
+
+    .card { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 14px; overflow-x: auto; }
+    .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+    .card h3 { margin: 0; font-size: 15px; }
+    
+    .period-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab-btn { padding: 6px 13px; border: 1px solid #cbd5e1; background: #f8fafc; color: #1e293b; border-radius: 20px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
+    
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 7px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; }
+    
+    .badge-paid { background: #dcfce7; color: #15803d; padding: 3px 8px; border-radius: 12px; font-weight: 700; font-size: 11px; }
+    .badge-pending { background: #fee2e2; color: #b91c1c; padding: 3px 8px; border-radius: 12px; font-weight: 700; font-size: 11px; }
+    .low-stock { color: #dc2626; font-weight: bold; }
+    .btn-settle { background: #059669; color: #fff; border: none; padding: 5px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; margin-right: 4px; }
+    .btn-settle.cash { background: #2563eb; }
+  </style>
+</head>
+<body onload="enforceSecurity('owner')">
+  <nav>
+    <a href="index.html">1. Scan/Add</a>
+    <a href="inventory.html">2. Inventory 🔒</a>
+    <a href="billing.html">3. Live Bill</a>
+    <a href="purchase.html">4. Purchase 🔒</a>
+    <a href="customers.html">5. Customers</a>
+    <a href="summary.html" class="active">6. Summary 🔒</a>
+  </nav>
+
+  <div class="stats-grid">
+    <div class="stat-card green">
+      <small>Last 7 Days Sales</small>
+      <h2 id="sales7d">₹0.00</h2>
+      <div class="sub" id="profit7d">Net Profit: ₹0.00</div>
+    </div>
+
+    <div class="stat-card">
+      <small>Last 30 Days Sales</small>
+      <h2 id="sales30d">₹0.00</h2>
+      <div class="sub" id="profit30d">Net Profit: ₹0.00</div>
+    </div>
+
+    <div class="stat-card purple">
+      <small>Last 1 Year Sales</small>
+      <h2 id="sales365d">₹0.00</h2>
+      <div class="sub" id="profit365d">Net Profit: ₹0.00</div>
+    </div>
+
+    <div class="stat-card red">
+      <small>Pending Udhaar</small>
+      <h2 id="pendingReceivable">₹0.00</h2>
+      <div class="sub" id="pendingBillsCount">0 unpaid bills</div>
+    </div>
+
+    <div class="stat-card amber">
+      <small>Live Stock Value</small>
+      <h2 id="stockValue">₹0.00</h2>
+      <div class="sub" id="totalSkus">0 items in catalog</div>
+    </div>
+  </div>
+
+  <div class="card" style="padding: 12px 15px;">
+    <div class="card-header" style="margin:0;">
+      <h3>📊 Product Performance & Sales Period</h3>
+      <div class="period-tabs">
+        <button class="tab-btn active" id="tab7" onclick="setPeriod(7)">Last 7 Days</button>
+        <button class="tab-btn" id="tab30" onclick="setPeriod(30)">Last 30 Days</button>
+        <button class="tab-btn" id="tab365" onclick="setPeriod(365)">Last 1 Year</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="charts-grid">
+    <div class="card">
+      <h3 style="color:#059669; margin-bottom:10px;" id="mostChartTitle">🏆 Most Sold Items (Last 7 Days)</h3>
+      <canvas id="mostSoldChart" height="240"></canvas>
+    </div>
+
+    <div class="card">
+      <h3 style="color:#d97706; margin-bottom:10px;" id="leastChartTitle">🐢 Least Sold Items (Last 7 Days)</h3>
+      <canvas id="leastSoldChart" height="240"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>⏳ Pending Customer Payments (Tap to Settle)</h3>
+    <table>
+      <thead>
+        <tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Amount</th><th>Mark Paid As</th></tr>
+      </thead>
+      <tbody id="pendingSalesBody"><tr><td colspan="5">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3 id="salesLogTitle">🧾 Sales & Profit Log (Last 7 Days)</h3>
+    <table>
+      <thead>
+        <tr><th>Bill No</th><th>Date</th><th>Customer</th><th>Total</th><th>Profit</th><th>Status</th></tr>
+      </thead>
+      <tbody id="periodSalesBody"><tr><td colspan="6">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>⚠️ Low Stock Alert (5 or fewer units left)</h3>
+    <table>
+      <thead>
+        <tr><th>Barcode</th><th>Description</th><th>Sell Price</th><th>Stock Left</th></tr>
+      </thead>
+      <tbody id="lowStockBody"><tr><td colspan="4">Loading...</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let cachedProducts = {};
+    let cachedSales = {};
+    let selectedDays = 7;
+    let mostChartInstance = null;
+    let leastChartInstance = null;
+
+    const PERIOD_LABELS = { 7: 'Last 7 Days', 30: 'Last 30 Days', 365: 'Last 1 Year' };
+
+    function setPeriod(days) {
+      selectedDays = days;
+      [7, 30, 365].forEach(d => $('tab' + d).className = 'tab-btn' + (d === days ? ' active' : ''));
+      $('mostChartTitle').textContent = `🏆 Most Sold Items (${PERIOD_LABELS[days]})`;
+      $('leastChartTitle').textContent = `🐢 Least Sold Items (${PERIOD_LABELS[days]})`;
+      $('salesLogTitle').textContent = `🧾 Sales & Profit Log (${PERIOD_LABELS[days]})`;
+      renderFilteredViews();
+    }
+
+    async function loadSummary() {
+      const [products, sales] = await Promise.all([DB.getAllItems(), DB.getAllSales()]);
+      cachedProducts = products;
+      cachedSales = sales;
+
+      const now = Date.now();
+      const msDay = 24 * 60 * 60 * 1000;
+      const cut7 = now - 7 * msDay, cut30 = now - 30 * msDay, cut365 = now - 365 * msDay;
+
+      let stockVal = 0, skuCount = 0;
+      const lowStockBody = $('lowStockBody');
+      lowStockBody.innerHTML = '';
+
+      Object.entries(products).forEach(([code, item]) => {
+        skuCount++;
+        stockVal += item.stock * item.price;
+        if (item.stock <= 5) {
+          lowStockBody.innerHTML += `<tr><td>${code}</td><td>${item.description}</td><td>₹${item.price.toFixed(2)}</td><td class="low-stock">${item.stock} left</td></tr>`;
+        }
+      });
+      if (!lowStockBody.innerHTML) lowStockBody.innerHTML = '<tr><td colspan="4">✅ All items well-stocked!</td></tr>';
+      $('stockValue').textContent = `₹${stockVal.toFixed(2)}`;
+      $('totalSkus').textContent = `${skuCount} items in catalog`;
+
+      const buckets = { 7: { total: 0, profit: 0 }, 30: { total: 0, profit: 0 }, 365: { total: 0, profit: 0 } };
+      let pendingTotal = 0, pendingCount = 0;
+      const pendingBody = $('pendingSalesBody');
+      pendingBody.innerHTML = '';
+
+      Object.values(sales).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).forEach(sale => {
+        const t = new Date(sale.timestamp).getTime();
+        if (sale.paymentStatus === 'Pending') {
+          pendingTotal += sale.total;
+          pendingCount++;
+          pendingBody.innerHTML += `
+            <tr>
+              <td><strong>${sale.billId}</strong></td>
+              <td>${new Date(sale.timestamp).toLocaleDateString('en-IN')}</td>
+              <td>${sale.customerName || ''} (+${sale.customerPhone || ''})</td>
+              <td><strong>₹${sale.total.toFixed(2)}</strong></td>
+              <td>
+                <button class="btn-settle" onclick="settleBill('${sale.billId}', 'UPI')">✅ Paid UPI</button>
+                <button class="btn-settle cash" onclick="settleBill('${sale.billId}', 'Cash')">💵 Paid Cash</button>
+              </td>
+            </tr>
+          `;
+        } else {
+          if (t >= cut7) { buckets[7].total += sale.total; buckets[7].profit += sale.profit; }
+          if (t >= cut30) { buckets[30].total += sale.total; buckets[30].profit += sale.profit; }
+          if (t >= cut365) { buckets[365].total += sale.total; buckets[365].profit += sale.profit; }
+        }
+      });
+
+      if (!pendingBody.innerHTML) pendingBody.innerHTML = '<tr><td colspan="5">🎉 Zero pending payments!</td></tr>';
+
+      $('sales7d').textContent = `₹${buckets[7].total.toFixed(2)}`;
+      $('profit7d').textContent = `Net Profit: ₹${buckets[7].profit.toFixed(2)}`;
+      $('sales30d').textContent = `₹${buckets[30].total.toFixed(2)}`;
+      $('profit30d').textContent = `Net Profit: ₹${buckets[30].profit.toFixed(2)}`;
+      $('sales365d').textContent = `₹${buckets[365].total.toFixed(2)}`;
+      $('profit365d').textContent = `Net Profit: ₹${buckets[365].profit.toFixed(2)}`;
+      $('pendingReceivable').textContent = `₹${pendingTotal.toFixed(2)}`;
+      $('pendingBillsCount').textContent = `${pendingCount} unpaid bill(s)`;
+
+      renderFilteredViews();
+    }
+
+    function renderFilteredViews() {
+      const cutoff = Date.now() - (selectedDays * 24 * 60 * 60 * 1000);
+      const itemStats = {};
+      Object.entries(cachedProducts).forEach(([code, prod]) => {
+        itemStats[code] = { name: prod.description || code, qty: 0, revenue: 0 };
+      });
+
+      const logBody = $('periodSalesBody');
+      logBody.innerHTML = '';
+
+      Object.values(cachedSales).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).forEach(sale => {
+        const t = new Date(sale.timestamp).getTime();
+        if (t < cutoff) return;
+
+        const badge = sale.paymentStatus === 'Paid'
+          ? `<span class="badge-paid">Paid (${sale.paymentMode})</span>`
+          : `<span class="badge-pending">Pending (${sale.paymentMode})</span>`;
+
+        logBody.innerHTML += `
+          <tr>
+            <td><a href="receipt.html?bill=${encodeURIComponent(sale.billId)}" target="_blank"><strong>${sale.billId}</strong></a></td>
+            <td>${new Date(sale.timestamp).toLocaleDateString('en-IN')}</td>
+            <td>${sale.customerName || '-'}</td>
+            <td>₹${sale.total.toFixed(2)}</td>
+            <td style="color:#059669; font-weight:700;">₹${sale.profit.toFixed(2)}</td>
+            <td>${badge}</td>
+          </tr>
+        `;
+
+        Object.entries(sale.items || {}).forEach(([code, item]) => {
+          if (!itemStats[code]) itemStats[code] = { name: item.description || code, qty: 0, revenue: 0 };
+          const q = Number(item.qty) || 0;
+          itemStats[code].qty += q;
+          itemStats[code].revenue += q * (Number(item.price) || 0);
+        });
+      });
+
+      if (!logBody.innerHTML) logBody.innerHTML = `<tr><td colspan="6">No sales in ${PERIOD_LABELS[selectedDays]}.</td></tr>`;
+
+      const allItems = Object.values(itemStats);
+      const mostSold = [...allItems].filter(i => i.qty > 0).sort((a, b) => b.qty - a.qty).slice(0, 10);
+      const leastSold = [...allItems].sort((a, b) => a.qty - b.qty).slice(0, 10);
+
+      if (mostChartInstance) mostChartInstance.destroy();
+      if (leastChartInstance) leastChartInstance.destroy();
+
+      mostChartInstance = new Chart($('mostSoldChart'), {
+        type: 'bar',
+        data: {
+          labels: mostSold.map(i => i.name.slice(0, 18)),
+          datasets: [{ label: 'Units Sold', data: mostSold.map(i => i.qty), backgroundColor: '#10b981', borderRadius: 4 }]
+        },
+        options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } }
+      });
+
+      leastChartInstance = new Chart($('leastSoldChart'), {
+        type: 'bar',
+        data: {
+          labels: leastSold.map(i => i.name.slice(0, 18)),
+          datasets: [{ label: 'Units Sold', data: leastSold.map(i => i.qty), backgroundColor: '#f59e0b', borderRadius: 4 }]
+        },
+        options: { indexAxis: 'y', responsive: true, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true, ticks: { precision: 0 } } } }
+      });
+    }
+
+    async function settleBill(billId, mode) {
+      await DB.updateSale(billId, { paymentStatus: 'Paid', paymentMode: mode });
+      loadSummary();
+    }
+
+    loadSummary();
+  </script>
+</body>
+</html>

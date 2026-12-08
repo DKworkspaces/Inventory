@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>4. Supplier Purchase & Cost Entry</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    .card { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 12px; }
+    .btn { display: block; width: 100%; padding: 11px; text-align: center; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; box-sizing: border-box; }
+    .btn-green { background: #059669; margin-top: 10px; }
+    .btn-red { background: #dc2626; }
+    input[type="text"], input[type="number"], select { width: 100%; padding: 9px; margin: 4px 0 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 14px; box-sizing: border-box; background: #fff; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { padding: 8px 6px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    th { background: #f1f5f9; }
+    .badge-paid { background: #dcfce7; color: #15803d; padding: 3px 8px; border-radius: 12px; font-weight: 700; font-size: 11px; }
+    .badge-pending { background: #fee2e2; color: #b91c1c; padding: 3px 8px; border-radius: 12px; font-weight: 700; font-size: 11px; }
+  </style>
+</head>
+<body onload="enforceSecurity('owner')">
+  <nav>
+    <a href="index.html">1. Scan/Add</a>
+    <a href="inventory.html">2. Inventory 🔒</a>
+    <a href="billing.html">3. Live Bill</a>
+    <a href="purchase.html" class="active">4. Purchase 🔒</a>
+    <a href="customers.html">5. Customers</a>
+    <a href="summary.html">6. Summary 🔒</a>
+  </nav>
+
+  <div class="card">
+    <h3 style="margin-top:0;">🚚 Record Stock Purchase & Update Cost Price</h3>
+    <div style="display:flex; gap:8px; margin-bottom:8px;">
+      <button id="startBtn" class="btn" onclick="startScanner()">🎥 Scan Item Barcode Video</button>
+      <button id="stopBtn" class="btn btn-red" style="display:none;" onclick="stopScanner()">⏹ Stop</button>
+    </div>
+    <div id="reader" style="width:100%; border-radius:8px; overflow:hidden;"></div>
+    <p id="scanStatus" style="text-align:center; font-weight:600; color:#059669; margin:6px 0;">Or enter barcode manually below</p>
+
+    <div class="grid-2">
+      <div>
+        <label>Item / Barcode No:</label>
+        <input type="text" id="purCode" placeholder="Barcode No" onchange="lookupItem()" />
+      </div>
+      <div>
+        <label>Supplier / Wholesaler Name:</label>
+        <input type="text" id="supplierName" placeholder="e.g. Metro Wholesale" />
+      </div>
+    </div>
+
+    <label>Product Description:</label>
+    <input type="text" id="purDesc" placeholder="Product Name" />
+
+    <div class="grid-3">
+      <div>
+        <label>Qty Purchased:</label>
+        <input type="number" id="purQty" value="10" min="1" oninput="calcTotalCost()" />
+      </div>
+      <div>
+        <label>Unit Cost Price (₹):</label>
+        <input type="number" id="unitCost" step="0.01" placeholder="e.g. 42.00" oninput="calcTotalCost()" />
+      </div>
+      <div>
+        <label>Total Bill Cost (₹):</label>
+        <input type="number" id="purCost" step="0.01" placeholder="420.00" />
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div>
+        <label>Retail Sell Price (₹):</label>
+        <input type="number" id="sellPrice" step="0.01" placeholder="e.g. 55.00" />
+      </div>
+      <div>
+        <label>GST Rate (%):</label>
+        <select id="purGst">
+          <option value="0">0%</option>
+          <option value="5">5%</option>
+          <option value="12">12%</option>
+          <option value="18">18%</option>
+        </select>
+      </div>
+      <div>
+        <label>Payment Status/Mode:</label>
+        <select id="purPayment">
+          <option value="Paid|UPI">✅ Paid (UPI / Bank)</option>
+          <option value="Paid|Cash">💵 Paid (Cash)</option>
+          <option value="Pending|Credit">⏳ Pending (Credit)</option>
+        </select>
+      </div>
+    </div>
+
+    <button class="btn btn-green" onclick="savePurchase()">💾 Add Stock & Record Purchase</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">📋 Recent Supplier Purchases</h3>
+    <table>
+      <thead>
+        <tr><th>Date</th><th>Supplier & Item</th><th>Qty</th><th>Unit Cost</th><th>Total</th><th>Payment</th></tr>
+      </thead>
+      <tbody id="purHistoryBody"><tr><td colspan="6">Loading purchases...</td></tr></tbody>
+    </table>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let scanner = null;
+
+    async function startScanner() {
+      $('startBtn').style.display = 'none';
+      $('stopBtn').style.display = 'block';
+      scanner = new Html5Qrcode("reader");
+      await scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 140 } },
+        async (code) => {
+          await stopScanner();
+          $('purCode').value = code;
+          lookupItem();
+        },
+        () => {}
+      );
+    }
+
+    async function stopScanner() {
+      if (scanner) {
+        await scanner.stop();
+        scanner.clear();
+        scanner = null;
+      }
+      $('startBtn').style.display = 'block';
+      $('stopBtn').style.display = 'none';
+    }
+
+    function calcTotalCost() {
+      const q = parseFloat($('purQty').value) || 0;
+      const u = parseFloat($('unitCost').value) || 0;
+      if (q > 0 && u > 0) $('purCost').value = (q * u).toFixed(2);
+    }
+
+    async function lookupItem() {
+      const code = $('purCode').value.trim();
+      if (!code) return;
+      const item = await DB.getItem(code);
+      if (item) {
+        $('purDesc').value = item.description;
+        $('unitCost').value = item.costPrice;
+        $('sellPrice').value = item.price;
+        $('purGst').value = item.gstRate;
+        calcTotalCost();
+        $('scanStatus').textContent = `✅ Found: ${item.description} (Current Stock: ${item.stock})`;
+      } else {
+        $('scanStatus').textContent = `🆕 New item (${code}) — will be created in inventory!`;
+      }
+    }
+
+    async function savePurchase() {
+      const code = $('purCode').value.trim();
+      const supplier = $('supplierName').value.trim() || 'General Supplier';
+      const description = $('purDesc').value.trim();
+      const qty = parseInt($('purQty').value) || 0;
+      const unitCost = parseFloat($('unitCost').value) || 0;
+      const totalCost = parseFloat($('purCost').value) || (qty * unitCost);
+      const retailPrice = parseFloat($('sellPrice').value) || 0;
+      const gstRate = parseFloat($('purGst').value) || 0;
+      const [paymentStatus, paymentMode] = $('purPayment').value.split('|');
+
+      if (!code || !description || qty <= 0) {
+        return alert('Please enter Barcode, Description, and Quantity.');
+      }
+
+      const now = new Date();
+      const existing = await DB.getItem(code);
+      const currentStock = existing ? existing.stock : 0;
+
+      await DB.saveItem(code, {
+        description,
+        costPrice: unitCost || (existing ? existing.costPrice : 0),
+        price: retailPrice || (existing ? existing.price : 0),
+        gstRate,
+        stock: currentStock + qty
+      });
+
+      await DB.recordPurchase({
+        purchaseId: 'PUR-' + now.getTime().toString().slice(-6),
+        timestamp: now.toISOString(),
+        supplier,
+        code,
+        description,
+        qty,
+        unitCost,
+        totalCost,
+        paymentStatus,
+        paymentMode
+      });
+
+      alert(`✅ Added +${qty} stock for ${description} & updated cost price to ₹${unitCost}!`);
+      $('purCode').value = '';
+      $('purDesc').value = '';
+      $('unitCost').value = '';
+      $('purCost').value = '';
+      loadPurchases();
+    }
+
+    async function loadPurchases() {
+      const purchases = await DB.getAllPurchases();
+      const tbody = $('purHistoryBody');
+      tbody.innerHTML = '';
+
+      Object.values(purchases).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, 15).forEach(p => {
+        const badgeClass = p.paymentStatus === 'Paid' ? 'badge-paid' : 'badge-pending';
+        tbody.innerHTML += `
+          <tr>
+            <td>${new Date(p.timestamp).toLocaleDateString('en-IN')}</td>
+            <td><strong>${p.supplier}</strong><br><small>${p.description}</small></td>
+            <td>+${p.qty}</td>
+            <td>₹${p.unitCost.toFixed(2)}</td>
+            <td>₹${p.totalCost.toFixed(2)}</td>
+            <td><span class="${badgeClass}">${p.paymentStatus} (${p.paymentMode})</span></td>
+          </tr>
+        `;
+      });
+    }
+
+    loadPurchases();
+  </script>
+</body>
+</html>
