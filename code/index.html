@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>1. Scan & Add New Product</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="db-config.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 650px; margin: 12px auto; padding: 0 12px; background: #f4f6f8; }
+    nav { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+    nav a { flex: 1; text-align: center; padding: 9px 4px; background: #1e293b; color: #fff; text-decoration: none; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    nav a.active { background: #2563eb; }
+    .card { background: #fff; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); margin-bottom: 12px; }
+    .btn { display: block; width: 100%; padding: 12px; text-align: center; background: #2563eb; color: #fff; border: none; border-radius: 6px; font-size: 15px; font-weight: 600; cursor: pointer; box-sizing: border-box; text-decoration: none; }
+    .btn-green { background: #059669; margin-top: 10px; }
+    .btn-red { background: #dc2626; }
+    input[type="text"], input[type="number"], select { width: 100%; padding: 10px; margin: 5px 0 12px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; font-size: 14px; background: #fff; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .status { margin-top: 10px; font-weight: 600; text-align: center; color: #059669; }
+    #newEntryForm, #existingBox { display: none; margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+    #reader { width: 100%; margin-top: 8px; border-radius: 8px; overflow: hidden; }
+  </style>
+</head>
+<body onload="enforceSecurity('staff')">
+  <nav>
+    <a href="index.html" class="active">1. Scan/Add</a>
+    <a href="inventory.html">2. Inventory 馃敀</a>
+    <a href="billing.html">3. Live Bill</a>
+    <a href="purchase.html">4. Purchase 馃敀</a>
+    <a href="customers.html">5. Customers</a>
+    <a href="summary.html">6. Summary 馃敀</a>
+  </nav>
+
+  <div class="card">
+    <h3 style="margin-top:0;">馃摲 Scan Product to Check / Add to Catalog</h3>
+    <div style="display:flex; gap:8px;">
+      <button id="startBtn" class="btn btn-green" style="margin:0;" onclick="startScanner()">馃帴 Start Live Scanner</button>
+      <button id="stopBtn" class="btn btn-red" style="display:none; margin:0;" onclick="stopScanner()">鈴� Stop</button>
+    </div>
+    <div id="reader"></div>
+
+    <div style="display:flex; gap:6px; margin-top:10px;">
+      <input type="text" id="manualCode" placeholder="Or type/scan barcode & press Enter..." style="margin:0;" onkeydown="if(event.key==='Enter') checkBarcode(this.value)" />
+      <button class="btn" style="width:auto; padding:0 16px;" onclick="checkBarcode(document.getElementById('manualCode').value)">Check</button>
+    </div>
+
+    <div id="status" class="status">Ready to scan...</div>
+
+    <!-- Existing Item Box -->
+    <div id="existingBox">
+      <h4 style="color:#059669; margin:0 0 8px;">鉁� Item Found in Online Database</h4>
+      <p id="existingDetails" style="line-height:1.6;"></p>
+      <a href="inventory.html" class="btn" style="background:#475569;">Edit Price / Stock in Inventory 鈫�</a>
+    </div>
+
+    <!-- New Product Form with Cost Price & GST -->
+    <div id="newEntryForm">
+      <h4 style="color:#d97706; margin:0 0 8px;">馃啎 New Item! Enter Details to Save Online</h4>
+      <label>Item / Barcode No:</label>
+      <input type="text" id="itemCode" readonly />
+      
+      <label>Description / Product Name:</label>
+      <input type="text" id="itemDesc" placeholder="e.g. Parle-G Biscuit 100g" required />
+
+      <div class="grid-2">
+        <div>
+          <label>Purchase Cost Price (鈧�):</label>
+          <input type="number" id="itemCost" step="0.01" placeholder="e.g. 8.00" />
+        </div>
+        <div>
+          <label>Selling Price (鈧�):</label>
+          <input type="number" id="itemPrice" step="0.01" placeholder="e.g. 10.00" required />
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div>
+          <label>GST Rate (%):</label>
+          <select id="itemGst">
+            <option value="0">0% (Exempt)</option>
+            <option value="5">5% GST</option>
+            <option value="12">12% GST</option>
+            <option value="18">18% GST</option>
+            <option value="28">28% GST</option>
+          </select>
+        </div>
+        <div>
+          <label>Opening Stock Qty:</label>
+          <input type="number" id="itemStock" value="10" required />
+        </div>
+      </div>
+
+      <button class="btn btn-green" onclick="saveNewItem()">馃捑 Save New Item to Database</button>
+    </div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let scanner = null;
+
+    async function startScanner() {
+      $('startBtn').style.display = 'none';
+      $('stopBtn').style.display = 'block';
+      scanner = new Html5Qrcode("reader");
+      await scanner.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 250, height: 140 } },
+        async (code) => {
+          await stopScanner();
+          checkBarcode(code);
+        },
+        () => {}
+      );
+    }
+
+    async function stopScanner() {
+      if (scanner) {
+        await scanner.stop();
+        scanner.clear();
+        scanner = null;
+      }
+      $('startBtn').style.display = 'block';
+      $('stopBtn').style.display = 'none';
+    }
+
+    async function checkBarcode(raw) {
+      const code = raw.trim();
+      if (!code) return;
+      $('manualCode').value = '';
+      $('status').textContent = `馃攳 Checking ${code} in Supabase...`;
+      $('existingBox').style.display = 'none';
+      $('newEntryForm').style.display = 'none';
+
+      const item = await DB.getItem(code);
+      if (item) {
+        const margin = item.price - item.costPrice;
+        $('existingBox').style.display = 'block';
+        $('existingDetails').innerHTML = `
+          <strong>Barcode:</strong> ${code}<br>
+          <strong>Description:</strong> ${item.description}<br>
+          <strong>Cost Price:</strong> 鈧�${item.costPrice.toFixed(2)} | <strong>Sell Price:</strong> 鈧�${item.price.toFixed(2)}<br>
+          <strong>Est. Profit/Unit:</strong> 鈧�${margin.toFixed(2)} | <strong>GST:</strong> ${item.gstRate}%<br>
+          <strong>Current Stock:</strong> ${item.stock} units
+        `;
+        $('status').textContent = `鉁� Found: ${item.description}`;
+      } else {
+        $('newEntryForm').style.display = 'block';
+        $('itemCode').value = code;
+        $('itemDesc').value = '';
+        $('itemCost').value = '';
+        $('itemPrice').value = '';
+        $('itemDesc').focus();
+        $('status').textContent = `馃啎 Barcode ${code} not found. Fill details below.`;
+      }
+    }
+
+    async function saveNewItem() {
+      const code = $('itemCode').value.trim();
+      const description = $('itemDesc').value.trim();
+      const costPrice = parseFloat($('itemCost').value) || 0;
+      const price = parseFloat($('itemPrice').value);
+      const gstRate = parseFloat($('itemGst').value) || 0;
+      const stock = parseInt($('itemStock').value) || 0;
+
+      if (!description || isNaN(price)) {
+        return alert('Please enter both product description and selling price.');
+      }
+
+      $('status').textContent = '鈴� Saving to Supabase...';
+      await DB.saveItem(code, { description, costPrice, price, gstRate, stock });
+
+      $('newEntryForm').style.display = 'none';
+      $('status').textContent = `鉁� "${description}" (${code}) saved online!`;
+    }
+  </script>
+</body>
+  </html>
+  
